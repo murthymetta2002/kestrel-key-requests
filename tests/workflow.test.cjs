@@ -1,53 +1,18 @@
-const fs = require('fs');
-const vm = require('vm');
-const assert = require('assert');
-const html = fs.readFileSync('index.html', 'utf8');
-const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
-const elements = new Map();
-const el = id => {
-  if (!elements.has(id)) elements.set(id, {
-    id, value: '', textContent: '', innerHTML: '', checked: false, dataset: {},
-    classList: {toggle() {}}, addEventListener() {}, setCustomValidity(s) {this.validation = s;},
-    reportValidity() {}, focus() {}
-  });
-  return elements.get(id);
-};
-const context = {document:{getElementById:el, querySelectorAll:()=>[]},window:{scrollTo(){}}, console};
-vm.createContext(context);
-vm.runInContext(script, context);
-const run = expr => vm.runInContext(expr, context);
-function submit(i) { run(`loadCase(${i})`); el('form').onsubmit({preventDefault(){}}); }
-function reason(s = 'Reviewed with the owner.') {el('reason').value = s;}
-
-submit(0); assert.match(el('statusBody').innerHTML, /Awaiting review/);
-run('renderDetail()'); reason(); el('matchesReviewed').checked = true; el('matchReason').value = 'Existing records do not cover this regional dashboard.'; el('approve').onclick();
-assert.match(el('statusBody').innerHTML, /Approved/);
-run('loadCase(3)'); el('context').value=''; el('form').onsubmit({preventDefault(){}});
-assert.equal(run('submitted.id'), 'R01');
-assert.match(el('context').validation, /incident context/i);
-run('loadCase(0)'); assert.equal(el('context').validation, '');
-
-submit(1); run('renderDetail()'); reason(); el('approve').onclick();
-assert.match(el('reviewError').textContent, /security review/i);
-el('securityReviewed').checked = true; el('approve').onclick();
-el('matchesReviewed').checked = false; el('approve').onclick();
-assert.match(el('reviewError').textContent, /related records/i);
-el('matchesReviewed').checked = true; el('matchReason').value = 'Current key serves a different reporting integration.'; el('approve').onclick();
-assert.match(el('statusBody').innerHTML, /Approved/);
-
-submit(2); run('renderDetail()'); reason(); el('matchesReviewed').checked = false; el('approve').onclick();
-assert.match(el('reviewError').textContent, /related records/i);
-el('changes').onclick(); assert.match(el('statusBody').innerHTML, /Changes requested/);
-
-submit(3); run('renderDetail()'); assert.match(el('detail').innerHTML, /Urgent production request/);
-reason('Need a different permission.'); el('decline').onclick(); assert.match(el('statusBody').innerHTML, /Declined/);
-
-el('checkDependency').checked = false; el('retireReason').value = ''; el('retireButton').onclick();
-assert.match(el('retireResult').textContent, /Confirm the dependency/);
-el('checkDependency').checked = true; el('retireReason').value = 'Replacement service confirmed.'; el('retireButton').onclick();
-assert.match(el('retireResult').textContent, /has not been disabled/);
-run("loadCase(0)"); el('tool').value = 'Slack'; el('tool').listeners?.input?.();
-assert.equal(run("matchesFor('Slack').length"), 2);
-assert.equal(run("isBroad('Routine','Admin across repositories')"), true);
-assert.equal(run("isBroad('Routine','Read sales records')"), false);
-console.log('Workflow checks passed: four requests, approval guards, decisions, and retirement guard.');
+const fs=require('fs'),vm=require('vm'),assert=require('assert'),path=require('path');
+const script=fs.readFileSync(path.join(__dirname,'..','app.js'),'utf8');
+const nodes=new Map();
+function el(id){if(!nodes.has(id))nodes.set(id,{id,value:'',textContent:'',innerHTML:'',checked:false,style:{},dataset:{},validation:'',classList:{toggle(){}},addEventListener(){},setCustomValidity(v){this.validation=v},reportValidity(){},focus(){}});return nodes.get(id)}
+const ctx={document:{getElementById:el,querySelectorAll:()=>[]},window:{scrollTo(){}},console};vm.createContext(ctx);vm.runInContext(script,ctx);const run=s=>vm.runInContext(s,ctx);
+function draft(i){run(`loadCase(${i})`);el('form').onsubmit({preventDefault(){}})}
+function submit(i){draft(i);el('submitDraft').onclick()}
+function review(){run('renderDetail()');el('reason').value='Reviewed and decided.'}
+function matching(choice='Separate key justified'){el('duplicateOutcome').value=choice;el('matchReason').value='Separate purpose or integration confirmed.'}
+draft(0);assert.equal(run('state.request'),null);assert.match(el('confirmBody').innerHTML,/Regional sales dashboard/);el('submitDraft').onclick();review();matching();el('approve').onclick();assert.equal(run('state.request.status'),'Approved');el('confirmWorking').onclick();assert.equal(run('state.working'),true);
+run('loadCase(3)');el('context').value='';el('form').onsubmit({preventDefault(){}});assert.equal(run('state.request.id'),'R01');assert.match(el('context').validation,/incident context/);run('loadCase(0)');assert.equal(el('context').validation,'');
+submit(1);review();el('approve').onclick();assert.match(el('reviewError').textContent,/security review/);el('reason').value='Use read-only permissions.';el('changes').onclick();assert.equal(run('state.request.status'),'Changes requested');el('editRequest').onclick();el('permissions').value='Read release notes';el('risk').value='Routine';el('form').onsubmit({preventDefault(){}});el('submitDraft').onclick();assert.equal(run('state.history.length'),3);assert.equal(run('state.request.permissions'),'Read release notes');review();matching();el('approve').onclick();assert.equal(run('state.request.status'),'Approved');assert.match(el('statusBody').innerHTML,/Use read-only permissions/);
+submit(2);review();matching('Needs investigation');el('approve').onclick();assert.match(el('reviewError').textContent,/Investigation/);matching('Existing integration fits');el('approve').onclick();assert.equal(run('state.request.status'),'Existing integration recommended');assert.doesNotMatch(el('statusBody').innerHTML,/confirm integration works/i);
+submit(3);review();el('escalate').onclick();assert.equal(run('state.escalated'),true);matching();el('approve').onclick();assert.equal(run('state.followup'),'Pending');el('completeFollowup').onclick();assert.equal(run('state.followup'),'Complete');
+el('newOwner').value='';el('newFallback').value='Platform';el('transferReason').value='Handoff';el('transferButton').onclick();assert.match(el('transferResult').textContent,/Enter a replacement/);el('newOwner').value='Maya';el('transferButton').onclick();assert.equal(run("records.find(x=>x.id==='K03').owner"),'Maya');assert.match(el('transferHistory').innerHTML,/Handoff/);
+el('retireButton').onclick();assert.match(el('retireResult').textContent,/Request turn-off/);el('retireRequest').value='Replaced';el('startRetire').onclick();el('retireButton').onclick();assert.match(el('retireResult').textContent,/dependency check/);el('checkDependency').checked=true;el('retireReason').value='Replacement validated';el('retireButton').onclick();assert.equal(run('state.retirement.status'),'Disabled (simulated)');
+assert.equal(run("isBroad('Routine','Admin across repositories')"),true);assert.equal(run("matchesFor('Slack').length"),2);
+console.log('Passed: four request scenarios, revision history, urgent follow-up, transfer, and retirement guards.');
